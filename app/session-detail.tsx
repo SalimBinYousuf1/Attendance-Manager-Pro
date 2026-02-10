@@ -10,6 +10,8 @@ import {
   ActivityIndicator,
   RefreshControl,
   StatusBar,
+  TextInput,
+  ScrollView,
 } from "react-native";
 import { router, useLocalSearchParams, useFocusEffect } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -31,6 +33,11 @@ export default function SessionDetailScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [emailSending, setEmailSending] = useState(false);
   const [ending, setEnding] = useState(false);
+  const [editMode, setEditMode] = useState(false);
+  const [editClassName, setEditClassName] = useState("");
+  const [editTopicName, setEditTopicName] = useState("");
+  const [editTeacherName, setEditTeacherName] = useState("");
+  const [saving, setSaving] = useState(false);
 
   const loadData = useCallback(async () => {
     try {
@@ -48,6 +55,9 @@ export default function SessionDetailScreen() {
 
       setSession(sessionData);
       setRecords(attendanceData);
+      setEditClassName(sessionData.className);
+      setEditTopicName(sessionData.topicName);
+      setEditTeacherName(sessionData.teacherName || "");
     } catch {
       Alert.alert("Error", "Failed to load session data");
     } finally {
@@ -89,6 +99,67 @@ export default function SessionDetailScreen() {
     );
   }
 
+  async function handleDeleteSession() {
+    Alert.alert(
+      "Delete Session",
+      "This will permanently delete this session and all its attendance records. This cannot be undone.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: async () => {
+            try {
+              await apiRequest("DELETE", `/api/sessions/${id}`);
+              router.back();
+            } catch (err: any) {
+              Alert.alert("Error", err.message || "Failed to delete session");
+            }
+          },
+        },
+      ]
+    );
+  }
+
+  async function handleSaveEdit() {
+    setSaving(true);
+    try {
+      await apiRequest("PUT", `/api/sessions/${id}`, {
+        className: editClassName.trim(),
+        topicName: editTopicName.trim(),
+        teacherName: editTeacherName.trim(),
+      });
+      setEditMode(false);
+      loadData();
+    } catch (err: any) {
+      Alert.alert("Error", err.message || "Failed to update session");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleDeleteAttendance(recordId: string, rollNum: string) {
+    Alert.alert(
+      "Remove Attendance",
+      `Remove attendance for roll number ${rollNum}?`,
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Remove",
+          style: "destructive",
+          onPress: async () => {
+            try {
+              await apiRequest("DELETE", `/api/attendance/${recordId}`);
+              loadData();
+            } catch (err: any) {
+              Alert.alert("Error", err.message || "Failed to remove record");
+            }
+          },
+        },
+      ]
+    );
+  }
+
   async function handleSendEmail() {
     setEmailSending(true);
     try {
@@ -123,6 +194,36 @@ export default function SessionDetailScreen() {
 
   const status = getStatus();
 
+  if (editMode) {
+    return (
+      <View style={[styles.container, { paddingTop: insets.top + webTopInset }]}>
+        <StatusBar barStyle="dark-content" />
+        <View style={styles.header}>
+          <Pressable style={styles.backBtn} onPress={() => setEditMode(false)}>
+            <Ionicons name="close" size={24} color={Colors.light.text} />
+          </Pressable>
+          <Text style={styles.headerTitle}>Edit Session</Text>
+          <View style={{ width: 44 }} />
+        </View>
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: insets.bottom + webBottomInset + 20 }} keyboardShouldPersistTaps="handled">
+          <Text style={styles.editLabel}>CLASS NAME</Text>
+          <TextInput style={styles.editInput} value={editClassName} onChangeText={setEditClassName} placeholder="Class name" placeholderTextColor="#9ca3af" />
+          <Text style={styles.editLabel}>TOPIC</Text>
+          <TextInput style={styles.editInput} value={editTopicName} onChangeText={setEditTopicName} placeholder="Topic" placeholderTextColor="#9ca3af" />
+          <Text style={styles.editLabel}>TEACHER NAME</Text>
+          <TextInput style={styles.editInput} value={editTeacherName} onChangeText={setEditTeacherName} placeholder="Teacher name" placeholderTextColor="#9ca3af" />
+          <Pressable
+            style={({ pressed }) => [styles.saveBtn, pressed && { opacity: 0.9 }, saving && { opacity: 0.6 }]}
+            onPress={handleSaveEdit}
+            disabled={saving}
+          >
+            {saving ? <ActivityIndicator color="#fff" /> : <Text style={styles.saveBtnText}>Save Changes</Text>}
+          </Pressable>
+        </ScrollView>
+      </View>
+    );
+  }
+
   return (
     <View style={[styles.container, { paddingTop: insets.top + webTopInset }]}>
       <StatusBar barStyle="dark-content" />
@@ -133,7 +234,9 @@ export default function SessionDetailScreen() {
         <Text style={styles.headerTitle} numberOfLines={1}>
           {session.className}
         </Text>
-        <View style={{ width: 44 }} />
+        <Pressable style={styles.backBtn} onPress={() => setEditMode(true)}>
+          <Ionicons name="create-outline" size={22} color={Colors.light.primary} />
+        </Pressable>
       </View>
 
       <View style={styles.infoCard}>
@@ -141,6 +244,15 @@ export default function SessionDetailScreen() {
           <Text style={styles.infoLabel}>Topic</Text>
           <Text style={styles.infoValue}>{session.topicName}</Text>
         </View>
+        {session.teacherName ? (
+          <>
+            <View style={styles.divider} />
+            <View style={styles.infoRow}>
+              <Text style={styles.infoLabel}>Teacher</Text>
+              <Text style={styles.infoValue}>{session.teacherName}</Text>
+            </View>
+          </>
+        ) : null}
         <View style={styles.divider} />
         <View style={styles.infoRow}>
           <Text style={styles.infoLabel}>Time</Text>
@@ -224,7 +336,18 @@ export default function SessionDetailScreen() {
           ) : (
             <Ionicons name="mail" size={20} color="#fff" />
           )}
-          <Text style={styles.actionBtnText}>Email Report</Text>
+          <Text style={styles.actionBtnText}>Email</Text>
+        </Pressable>
+        <Pressable
+          style={({ pressed }) => [
+            styles.actionBtn,
+            styles.deleteBtn,
+            pressed && { opacity: 0.9 },
+          ]}
+          onPress={handleDeleteSession}
+        >
+          <Ionicons name="trash" size={20} color="#fff" />
+          <Text style={styles.actionBtnText}>Delete</Text>
         </Pressable>
       </View>
 
@@ -250,6 +373,12 @@ export default function SessionDetailScreen() {
                 })}
               </Text>
             </View>
+            <Pressable
+              style={styles.deleteRecordBtn}
+              onPress={() => handleDeleteAttendance(item.id, item.rollNumber)}
+            >
+              <Ionicons name="close-circle" size={20} color={Colors.light.error} />
+            </Pressable>
           </View>
         )}
         contentContainerStyle={[
@@ -334,6 +463,8 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontFamily: "Inter_600SemiBold",
     color: Colors.light.text,
+    maxWidth: "60%",
+    textAlign: "right" as const,
   },
   divider: {
     height: 1,
@@ -378,7 +509,7 @@ const styles = StyleSheet.create({
   actionRow: {
     flexDirection: "row",
     paddingHorizontal: 16,
-    gap: 10,
+    gap: 8,
     marginTop: 16,
   },
   actionBtn: {
@@ -391,10 +522,13 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   endBtn: {
-    backgroundColor: Colors.light.error,
+    backgroundColor: Colors.light.warning,
   },
   emailBtn: {
     backgroundColor: Colors.light.primary,
+  },
+  deleteBtn: {
+    backgroundColor: Colors.light.error,
   },
   actionBtnText: {
     fontSize: 14,
@@ -457,6 +591,9 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_400Regular",
     color: Colors.light.textSecondary,
   },
+  deleteRecordBtn: {
+    padding: 4,
+  },
   emptyList: {
     alignItems: "center",
     justifyContent: "center",
@@ -467,5 +604,37 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontFamily: "Inter_400Regular",
     color: Colors.light.textSecondary,
+  },
+  editLabel: {
+    fontSize: 12,
+    fontFamily: "Inter_600SemiBold",
+    color: Colors.light.textSecondary,
+    letterSpacing: 0.5,
+    marginTop: 20,
+    marginBottom: 8,
+  },
+  editInput: {
+    backgroundColor: Colors.light.surface,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: Colors.light.border,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    fontSize: 16,
+    fontFamily: "Inter_400Regular",
+    color: Colors.light.text,
+  },
+  saveBtn: {
+    backgroundColor: Colors.light.primary,
+    borderRadius: 14,
+    paddingVertical: 16,
+    alignItems: "center",
+    justifyContent: "center",
+    marginTop: 28,
+  },
+  saveBtnText: {
+    fontSize: 16,
+    fontFamily: "Inter_600SemiBold",
+    color: "#ffffff",
   },
 });

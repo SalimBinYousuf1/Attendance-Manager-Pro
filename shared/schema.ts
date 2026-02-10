@@ -15,6 +15,9 @@ export const sessions = pgTable("sessions", {
   startTime: timestamp("start_time").notNull(),
   endTime: timestamp("end_time").notNull(),
   isActive: boolean("is_active").notNull().default(true),
+  teacherName: text("teacher_name").notNull().default(""),
+  teacherEmailHash: text("teacher_email_hash").notNull().default(""),
+  emailSent: boolean("email_sent").notNull().default(false),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
@@ -27,6 +30,7 @@ export const attendanceRecords = pgTable("attendance_records", {
     .references(() => sessions.id),
   rollNumber: text("roll_number").notNull(),
   studentName: text("student_name").notNull().default(""),
+  deviceId: text("device_id").notNull().default(""),
   latitude: real("latitude").notNull(),
   longitude: real("longitude").notNull(),
   submittedAt: timestamp("submitted_at").notNull().defaultNow(),
@@ -37,6 +41,15 @@ export const teacherSettings = pgTable("teacher_settings", {
     .primaryKey()
     .default(sql`gen_random_uuid()`),
   pin: text("pin").notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+export const teacherEmails = pgTable("teacher_emails", {
+  id: varchar("id")
+    .primaryKey()
+    .default(sql`gen_random_uuid()`),
+  emailHash: text("email_hash").notNull().unique(),
+  encryptedEmail: text("encrypted_email").notNull(),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 

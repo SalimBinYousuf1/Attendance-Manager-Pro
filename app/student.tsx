@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect } from "react";
 import {
   View,
   Text,
@@ -19,7 +19,33 @@ import { apiRequest, getApiUrl } from "@/lib/query-client";
 import Colors from "@/constants/colors";
 import { fetch } from "expo/fetch";
 import * as Haptics from "expo-haptics";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { Session } from "@shared/schema";
+
+const DEVICE_ID_KEY = "@presentme_device_id";
+
+async function getDeviceId(): Promise<string> {
+  try {
+    if (Platform.OS !== "web") {
+      const Application = require("expo-application");
+      if (Platform.OS === "android") {
+        const androidId = Application.getAndroidId();
+        if (androidId) return `android_${androidId}`;
+      }
+    }
+  } catch {}
+
+  try {
+    const stored = await AsyncStorage.getItem(DEVICE_ID_KEY);
+    if (stored) return stored;
+  } catch {}
+
+  const newId = `dev_${Date.now().toString()}_${Math.random().toString(36).substr(2, 9)}`;
+  try {
+    await AsyncStorage.setItem(DEVICE_ID_KEY, newId);
+  } catch {}
+  return newId;
+}
 
 export default function StudentScreen() {
   const insets = useSafeAreaInsets();
@@ -37,9 +63,11 @@ export default function StudentScreen() {
   const [latitude, setLatitude] = useState<number | null>(null);
   const [longitude, setLongitude] = useState<number | null>(null);
   const [locationLoading, setLocationLoading] = useState(false);
+  const [deviceId, setDeviceId] = useState("");
 
   useEffect(() => {
     checkLocationPermission();
+    getDeviceId().then(setDeviceId);
   }, []);
 
   async function checkLocationPermission() {
@@ -163,6 +191,7 @@ export default function StudentScreen() {
       await apiRequest("POST", "/api/attendance", {
         sessionId: selectedSession.id,
         rollNumber: rollNumber.trim(),
+        deviceId,
         latitude,
         longitude,
       });
@@ -422,6 +451,13 @@ export default function StudentScreen() {
               returnKeyType="done"
             />
 
+            <View style={styles.deviceNotice}>
+              <Ionicons name="shield-checkmark" size={14} color={Colors.light.primary} />
+              <Text style={styles.deviceNoticeText}>
+                One roll number per device per session
+              </Text>
+            </View>
+
             <Pressable
               style={({ pressed }) => [
                 styles.submitButton,
@@ -592,6 +628,18 @@ const styles = StyleSheet.create({
     textAlign: "center",
     letterSpacing: 2,
   },
+  deviceNotice: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    marginTop: 10,
+  },
+  deviceNoticeText: {
+    fontSize: 12,
+    fontFamily: "Inter_400Regular",
+    color: Colors.light.textSecondary,
+  },
   submitButton: {
     flexDirection: "row",
     alignItems: "center",
@@ -599,7 +647,7 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.light.primary,
     borderRadius: 14,
     paddingVertical: 16,
-    marginTop: 28,
+    marginTop: 24,
     gap: 8,
     shadowColor: Colors.light.primary,
     shadowOffset: { width: 0, height: 4 },

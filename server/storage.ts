@@ -1,5 +1,5 @@
 import { db } from "./db";
-import { sessions, attendanceRecords, teacherSettings } from "@shared/schema";
+import { sessions, attendanceRecords, teacherSettings, teacherEmails } from "@shared/schema";
 import type { Session, InsertSession, AttendanceRecord, InsertAttendance } from "@shared/schema";
 import { eq, and, desc } from "drizzle-orm";
 
@@ -21,9 +21,29 @@ export async function getSession(id: string): Promise<Session | undefined> {
   return session;
 }
 
+export async function updateSession(id: string, data: Partial<InsertSession>): Promise<Session | undefined> {
+  const [session] = await db.update(sessions).set(data).where(eq(sessions.id, id)).returning();
+  return session;
+}
+
+export async function deleteSession(id: string): Promise<void> {
+  await db.delete(attendanceRecords).where(eq(attendanceRecords.sessionId, id));
+  await db.delete(sessions).where(eq(sessions.id, id));
+}
+
 export async function endSession(id: string): Promise<Session | undefined> {
   const [session] = await db.update(sessions).set({ isActive: false }).where(eq(sessions.id, id)).returning();
   return session;
+}
+
+export async function markEmailSent(id: string): Promise<void> {
+  await db.update(sessions).set({ emailSent: true }).where(eq(sessions.id, id));
+}
+
+export async function getExpiredUnemailedSessions(): Promise<Session[]> {
+  const all = await db.select().from(sessions).where(eq(sessions.emailSent, false));
+  const now = new Date();
+  return all.filter(s => new Date(s.endTime) <= now);
 }
 
 export async function createAttendance(data: InsertAttendance): Promise<AttendanceRecord> {
@@ -41,6 +61,13 @@ export async function checkDuplicateAttendance(sessionId: string, rollNumber: st
   return existing.length > 0;
 }
 
+export async function checkDeviceSubmission(sessionId: string, deviceId: string): Promise<AttendanceRecord | null> {
+  if (!deviceId) return null;
+  const existing = await db.select().from(attendanceRecords)
+    .where(and(eq(attendanceRecords.sessionId, sessionId), eq(attendanceRecords.deviceId, deviceId)));
+  return existing.length > 0 ? existing[0] : null;
+}
+
 export async function getTeacherPin(): Promise<string | null> {
   const [settings] = await db.select().from(teacherSettings).limit(1);
   return settings?.pin ?? null;
@@ -53,4 +80,20 @@ export async function setTeacherPin(pin: string): Promise<void> {
   } else {
     await db.insert(teacherSettings).values({ pin });
   }
+}
+
+export async function storeTeacherEmail(emailHash: string, encryptedEmail: string): Promise<void> {
+  const existing = await db.select().from(teacherEmails).where(eq(teacherEmails.emailHash, emailHash));
+  if (existing.length === 0) {
+    await db.insert(teacherEmails).values({ emailHash, encryptedEmail });
+  }
+}
+
+export async function getTeacherEmail(emailHash: string): Promise<string | null> {
+  const [record] = await db.select().from(teacherEmails).where(eq(teacherEmails.emailHash, emailHash));
+  return record?.encryptedEmail ?? null;
+}
+
+export async function deleteAttendanceRecord(id: string): Promise<void> {
+  await db.delete(attendanceRecords).where(eq(attendanceRecords.id, id));
 }

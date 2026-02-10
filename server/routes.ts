@@ -1,7 +1,7 @@
 import type { Express } from "express";
 import { createServer, type Server } from "node:http";
 import * as storage from "./storage";
-import { sendAttendanceEmail } from "./email";
+import { sendAttendanceEmail, hashEmail, encryptEmail, decryptEmail } from "./email";
 
 function haversineDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const R = 6371000;
@@ -15,7 +15,41 @@ function haversineDistance(lat1: number, lon1: number, lat2: number, lon2: numbe
   return R * c;
 }
 
+async function checkAndAutoEmailExpiredSessions() {
+  try {
+    const expiredSessions = await storage.getExpiredUnemailedSessions();
+    for (const session of expiredSessions) {
+      try {
+        const records = await storage.getAttendanceBySession(session.id);
+
+        if (session.teacherEmailHash) {
+          const encryptedEmail = await storage.getTeacherEmail(session.teacherEmailHash);
+          if (encryptedEmail) {
+            const teacherEmail = decryptEmail(encryptedEmail);
+            await sendAttendanceEmail(session, records, teacherEmail);
+          }
+        }
+
+        await storage.markEmailSent(session.id);
+
+        if (session.isActive) {
+          await storage.endSession(session.id);
+        }
+
+        console.log(`Auto-emailed report for session ${session.id} (${session.className})`);
+      } catch (err) {
+        console.error(`Failed to auto-email session ${session.id}:`, err);
+      }
+    }
+  } catch (err) {
+    console.error("Auto-email check error:", err);
+  }
+}
+
 export async function registerRoutes(app: Express): Promise<Server> {
+
+  setInterval(checkAndAutoEmailExpiredSessions, 30000);
+  setTimeout(checkAndAutoEmailExpiredSessions, 5000);
 
   app.post("/api/teacher/pin", async (req, res) => {
     try {
@@ -54,10 +88,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.post("/api/sessions", async (req, res) => {
     try {
-      const { className, topicName, latitude, longitude, radiusMeters, startTime, endTime } = req.body;
+      const { className, topicName, latitude, longitude, radiusMeters, startTime, endTime, teacherName, teacherEmail } = req.body;
       if (!className || !topicName || latitude == null || longitude == null || !startTime || !endTime) {
         return res.status(400).json({ error: "Missing required fields" });
       }
+
+      let emailHash = "";
+      if (teacherEmail) {
+        emailHash = hashEmail(teacherEmail);
+        const encrypted = encryptEmail(teacherEmail);
+        await storage.storeTeacherEmail(emailHash, encrypted);
+      }
+
       const session = await storage.createSession({
         className,
         topicName,
@@ -67,11 +109,50 @@ export async function registerRoutes(app: Express): Promise<Server> {
         startTime: new Date(startTime),
         endTime: new Date(endTime),
         isActive: true,
+        teacherName: teacherName || "",
+        teacherEmailHash: emailHash,
+        emailSent: false,
       });
       res.json(session);
     } catch (err) {
       console.error("Create session error:", err);
       res.status(500).json({ error: "Failed to create session" });
+    }
+  });
+
+  app.put("/api/sessions/:id", async (req, res) => {
+    try {
+      const { className, topicName, radiusMeters, teacherName, teacherEmail } = req.body;
+      const updateData: any = {};
+
+      if (className) updateData.className = className;
+      if (topicName) updateData.topicName = topicName;
+      if (radiusMeters) updateData.radiusMeters = radiusMeters;
+      if (teacherName !== undefined) updateData.teacherName = teacherName;
+
+      if (teacherEmail) {
+        const emailHash = hashEmail(teacherEmail);
+        const encrypted = encryptEmail(teacherEmail);
+        await storage.storeTeacherEmail(emailHash, encrypted);
+        updateData.teacherEmailHash = emailHash;
+      }
+
+      const session = await storage.updateSession(req.params.id, updateData);
+      if (!session) return res.status(404).json({ error: "Session not found" });
+      res.json(session);
+    } catch (err) {
+      console.error("Update session error:", err);
+      res.status(500).json({ error: "Failed to update session" });
+    }
+  });
+
+  app.delete("/api/sessions/:id", async (req, res) => {
+    try {
+      await storage.deleteSession(req.params.id);
+      res.json({ success: true });
+    } catch (err) {
+      console.error("Delete session error:", err);
+      res.status(500).json({ error: "Failed to delete session" });
     }
   });
 
@@ -129,9 +210,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  app.delete("/api/attendance/:id", async (req, res) => {
+    try {
+      await storage.deleteAttendanceRecord(req.params.id);
+      res.json({ success: true });
+    } catch (err) {
+      res.status(500).json({ error: "Failed to delete attendance record" });
+    }
+  });
+
   app.post("/api/attendance", async (req, res) => {
     try {
-      const { sessionId, rollNumber, studentName, latitude, longitude } = req.body;
+      const { sessionId, rollNumber, studentName, latitude, longitude, deviceId } = req.body;
       if (!sessionId || !rollNumber || latitude == null || longitude == null) {
         return res.status(400).json({ error: "Missing required fields" });
       }
@@ -152,15 +242,25 @@ export async function registerRoutes(app: Express): Promise<Server> {
         });
       }
 
-      const isDuplicate = await storage.checkDuplicateAttendance(sessionId, rollNumber);
+      const isDuplicate = await storage.checkDuplicateAttendance(sessionId, rollNumber.trim().toUpperCase());
       if (isDuplicate) {
         return res.status(400).json({ error: "Attendance already submitted for this roll number" });
+      }
+
+      if (deviceId) {
+        const existingDevice = await storage.checkDeviceSubmission(sessionId, deviceId);
+        if (existingDevice) {
+          return res.status(400).json({
+            error: `This device already submitted attendance for roll number ${existingDevice.rollNumber}. One device can only submit for one roll number per session.`,
+          });
+        }
       }
 
       const record = await storage.createAttendance({
         sessionId,
         rollNumber: rollNumber.trim().toUpperCase(),
         studentName: studentName || "",
+        deviceId: deviceId || "",
         latitude,
         longitude,
       });
@@ -178,7 +278,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!session) return res.status(404).json({ error: "Session not found" });
 
       const records = await storage.getAttendanceBySession(req.params.id);
-      await sendAttendanceEmail(session, records);
+
+      let recipientEmail: string | undefined;
+      if (session.teacherEmailHash) {
+        const encrypted = await storage.getTeacherEmail(session.teacherEmailHash);
+        if (encrypted) {
+          recipientEmail = decryptEmail(encrypted);
+        }
+      }
+
+      await sendAttendanceEmail(session, records, recipientEmail);
+      await storage.markEmailSent(req.params.id);
       res.json({ success: true, message: "Email sent successfully" });
     } catch (err) {
       console.error("Email error:", err);

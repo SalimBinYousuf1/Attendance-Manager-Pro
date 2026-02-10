@@ -24,10 +24,36 @@ export default function TeacherLoginScreen() {
   const [loading, setLoading] = useState(false);
   const [hasPin, setHasPin] = useState<boolean | null>(null);
   const [checking, setChecking] = useState(true);
+  const [biometricAvailable, setBiometricAvailable] = useState(false);
+  const [biometricType, setBiometricType] = useState("");
 
   useEffect(() => {
     checkPin();
+    checkBiometric();
   }, []);
+
+  async function checkBiometric() {
+    if (Platform.OS === "web") return;
+    try {
+      const LocalAuth = require("expo-local-authentication");
+      const hasHardware = await LocalAuth.hasHardwareAsync();
+      if (!hasHardware) return;
+
+      const isEnrolled = await LocalAuth.isEnrolledAsync();
+      if (!isEnrolled) return;
+
+      const types = await LocalAuth.supportedAuthenticationTypesAsync();
+      setBiometricAvailable(true);
+
+      if (types.includes(LocalAuth.AuthenticationType.FACIAL_RECOGNITION)) {
+        setBiometricType("Face ID");
+      } else if (types.includes(LocalAuth.AuthenticationType.FINGERPRINT)) {
+        setBiometricType("Fingerprint");
+      } else {
+        setBiometricType("Biometric");
+      }
+    } catch {}
+  }
 
   async function checkPin() {
     try {
@@ -40,6 +66,24 @@ export default function TeacherLoginScreen() {
       setHasPin(false);
     } finally {
       setChecking(false);
+    }
+  }
+
+  async function handleBiometricAuth() {
+    if (Platform.OS === "web") return;
+    try {
+      const LocalAuth = require("expo-local-authentication");
+      const result = await LocalAuth.authenticateAsync({
+        promptMessage: "Authenticate to access teacher controls",
+        cancelLabel: "Use PIN",
+        disableDeviceFallback: false,
+      });
+
+      if (result.success) {
+        router.replace("/teacher-setup");
+      }
+    } catch {
+      Alert.alert("Error", "Biometric authentication failed");
     }
   }
 
@@ -98,6 +142,31 @@ export default function TeacherLoginScreen() {
             : "Create a 4+ digit PIN to protect teacher access"}
         </Text>
 
+        {hasPin && biometricAvailable && (
+          <Pressable
+            style={({ pressed }) => [
+              styles.biometricButton,
+              pressed && { opacity: 0.9, transform: [{ scale: 0.98 }] },
+            ]}
+            onPress={handleBiometricAuth}
+          >
+            <Ionicons
+              name={biometricType === "Face ID" ? "scan" : "finger-print"}
+              size={28}
+              color={Colors.light.primary}
+            />
+            <Text style={styles.biometricText}>Use {biometricType}</Text>
+          </Pressable>
+        )}
+
+        {hasPin && biometricAvailable && (
+          <View style={styles.orDivider}>
+            <View style={styles.orLine} />
+            <Text style={styles.orText}>OR</Text>
+            <View style={styles.orLine} />
+          </View>
+        )}
+
         <TextInput
           style={styles.pinInput}
           value={pin}
@@ -107,7 +176,7 @@ export default function TeacherLoginScreen() {
           keyboardType="number-pad"
           secureTextEntry
           maxLength={8}
-          autoFocus
+          autoFocus={!biometricAvailable}
         />
 
         <Pressable
@@ -172,8 +241,43 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_400Regular",
     color: Colors.light.textSecondary,
     textAlign: "center",
-    marginBottom: 32,
+    marginBottom: 28,
     lineHeight: 20,
+  },
+  biometricButton: {
+    width: "100%",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 12,
+    backgroundColor: Colors.light.primaryLight,
+    borderRadius: 14,
+    paddingVertical: 16,
+    marginBottom: 16,
+    borderWidth: 1.5,
+    borderColor: Colors.light.primary,
+  },
+  biometricText: {
+    fontSize: 16,
+    fontFamily: "Inter_600SemiBold",
+    color: Colors.light.primary,
+  },
+  orDivider: {
+    flexDirection: "row",
+    alignItems: "center",
+    width: "100%",
+    marginBottom: 16,
+    gap: 12,
+  },
+  orLine: {
+    flex: 1,
+    height: 1,
+    backgroundColor: Colors.light.border,
+  },
+  orText: {
+    fontSize: 12,
+    fontFamily: "Inter_600SemiBold",
+    color: Colors.light.textSecondary,
   },
   pinInput: {
     width: "100%",

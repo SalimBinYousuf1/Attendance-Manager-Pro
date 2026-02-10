@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React from "react";
 import {
   View,
   Text,
@@ -6,6 +6,7 @@ import {
   Pressable,
   Platform,
   StatusBar,
+  Image,
 } from "react-native";
 import { router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -36,7 +37,7 @@ export default function HomeScreen() {
           styles.content,
           {
             paddingTop: insets.top + webTopInset + 40,
-            paddingBottom: insets.bottom + webBottomInset + 20,
+            paddingBottom: insets.bottom + webBottomInset + 12,
           },
         ]}
       >
@@ -44,10 +45,13 @@ export default function HomeScreen() {
           entering={Platform.OS !== "web" ? FadeInUp.delay(200).duration(600) : undefined}
           style={styles.headerSection}
         >
-          <View style={styles.iconContainer}>
-            <Ionicons name="finger-print" size={48} color="#ffffff" />
+          <View style={styles.logoContainer}>
+            <Image
+              source={require("@/assets/images/icon.png")}
+              style={styles.logoImage}
+            />
           </View>
-          <Text style={styles.appTitle}>Smart Attendance</Text>
+          <Text style={styles.appTitle}>PresentMe</Text>
           <Text style={styles.appSubtitle}>
             GPS-verified attendance tracking for classrooms
           </Text>
@@ -100,9 +104,13 @@ export default function HomeScreen() {
 
         <Animated.View
           entering={Platform.OS !== "web" ? FadeInDown.delay(600).duration(600) : undefined}
+          style={styles.footerWrap}
         >
           <Text style={styles.footerText}>
             Location verification ensures authentic attendance
+          </Text>
+          <Text style={styles.creditText}>
+            Made with {"\u2764\uFE0F"} by Salim Bin Yousuf
           </Text>
         </Animated.View>
       </View>
@@ -123,17 +131,24 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 16,
   },
-  iconContainer: {
-    width: 88,
-    height: 88,
+  logoContainer: {
+    width: 96,
+    height: 96,
     borderRadius: 24,
-    backgroundColor: "rgba(255,255,255,0.15)",
-    alignItems: "center",
-    justifyContent: "center",
+    overflow: "hidden",
     marginBottom: 8,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 6,
+  },
+  logoImage: {
+    width: 96,
+    height: 96,
   },
   appTitle: {
-    fontSize: 32,
+    fontSize: 34,
     fontFamily: "Inter_700Bold",
     color: "#ffffff",
     textAlign: "center",
@@ -193,10 +208,20 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_400Regular",
     color: Colors.light.textSecondary,
   },
+  footerWrap: {
+    alignItems: "center",
+    gap: 6,
+  },
   footerText: {
     fontSize: 13,
     fontFamily: "Inter_400Regular",
     color: "rgba(255,255,255,0.6)",
+    textAlign: "center",
+  },
+  creditText: {
+    fontSize: 12,
+    fontFamily: "Inter_500Medium",
+    color: "rgba(255,255,255,0.5)",
     textAlign: "center",
   },
 });

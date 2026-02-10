@@ -18,39 +18,21 @@ import * as Location from "expo-location";
 import { apiRequest } from "@/lib/query-client";
 import Colors from "@/constants/colors";
 
-const CLASS_OPTIONS = [
-  "Anatomy",
-  "Physiology",
-  "Biochemistry",
-  "Pharmacology",
-  "Pathology",
-  "Microbiology",
-  "Forensic Medicine",
-  "Community Medicine",
-  "Medicine",
-  "Surgery",
-  "Pediatrics",
-  "Obstetrics & Gynecology",
-  "Ophthalmology",
-  "ENT",
-  "Other",
-];
-
 export default function CreateSessionScreen() {
   const insets = useSafeAreaInsets();
   const webTopInset = Platform.OS === "web" ? 67 : 0;
   const webBottomInset = Platform.OS === "web" ? 34 : 0;
 
   const [className, setClassName] = useState("");
-  const [customClass, setCustomClass] = useState("");
   const [topicName, setTopicName] = useState("");
+  const [teacherName, setTeacherName] = useState("");
+  const [teacherEmail, setTeacherEmail] = useState("");
   const [radiusMeters, setRadiusMeters] = useState("150");
   const [durationMinutes, setDurationMinutes] = useState("60");
   const [latitude, setLatitude] = useState<number | null>(null);
   const [longitude, setLongitude] = useState<number | null>(null);
   const [locationLoading, setLocationLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [showClassPicker, setShowClassPicker] = useState(false);
 
   useEffect(() => {
     fetchLocation();
@@ -87,13 +69,20 @@ export default function CreateSessionScreen() {
   }
 
   async function handleCreate() {
-    const finalClass = className === "Other" ? customClass : className;
-    if (!finalClass.trim()) {
-      Alert.alert("Error", "Please select a class");
+    if (!className.trim()) {
+      Alert.alert("Error", "Please enter a class name");
       return;
     }
     if (!topicName.trim()) {
       Alert.alert("Error", "Please enter a topic name");
+      return;
+    }
+    if (!teacherName.trim()) {
+      Alert.alert("Error", "Please enter your name");
+      return;
+    }
+    if (!teacherEmail.trim()) {
+      Alert.alert("Error", "Please enter your email for receiving reports");
       return;
     }
     if (latitude == null || longitude == null) {
@@ -109,8 +98,10 @@ export default function CreateSessionScreen() {
     setSubmitting(true);
     try {
       await apiRequest("POST", "/api/sessions", {
-        className: finalClass.trim(),
+        className: className.trim(),
         topicName: topicName.trim(),
+        teacherName: teacherName.trim(),
+        teacherEmail: teacherEmail.trim(),
         latitude,
         longitude,
         radiusMeters: radius,
@@ -144,68 +135,39 @@ export default function CreateSessionScreen() {
         ]}
         keyboardShouldPersistTaps="handled"
       >
+        <Text style={styles.sectionLabel}>YOUR NAME</Text>
+        <TextInput
+          style={styles.input}
+          value={teacherName}
+          onChangeText={setTeacherName}
+          placeholder="e.g., Dr. Sharma"
+          placeholderTextColor="#9ca3af"
+          autoCapitalize="words"
+        />
+
+        <Text style={styles.sectionLabel}>YOUR EMAIL (for receiving reports)</Text>
+        <TextInput
+          style={styles.input}
+          value={teacherEmail}
+          onChangeText={setTeacherEmail}
+          placeholder="e.g., teacher@example.com"
+          placeholderTextColor="#9ca3af"
+          keyboardType="email-address"
+          autoCapitalize="none"
+        />
+        <Text style={styles.hint}>
+          Attendance report will be auto-emailed here when session ends
+        </Text>
+
         <Text style={styles.sectionLabel}>CLASS</Text>
-        <Pressable
-          style={styles.pickerButton}
-          onPress={() => setShowClassPicker(!showClassPicker)}
-        >
-          <Text
-            style={[
-              styles.pickerText,
-              !className && styles.placeholderText,
-            ]}
-          >
-            {className || "Select class..."}
-          </Text>
-          <Ionicons
-            name={showClassPicker ? "chevron-up" : "chevron-down"}
-            size={20}
-            color={Colors.light.textSecondary}
-          />
-        </Pressable>
-
-        {showClassPicker && (
-          <View style={styles.optionsContainer}>
-            {CLASS_OPTIONS.map((opt) => (
-              <Pressable
-                key={opt}
-                style={[
-                  styles.optionItem,
-                  className === opt && styles.optionSelected,
-                ]}
-                onPress={() => {
-                  setClassName(opt);
-                  setShowClassPicker(false);
-                }}
-              >
-                <Text
-                  style={[
-                    styles.optionText,
-                    className === opt && styles.optionTextSelected,
-                  ]}
-                >
-                  {opt}
-                </Text>
-                {className === opt && (
-                  <Ionicons name="checkmark" size={18} color={Colors.light.primary} />
-                )}
-              </Pressable>
-            ))}
-          </View>
-        )}
-
-        {className === "Other" && (
-          <>
-            <Text style={styles.sectionLabel}>CUSTOM CLASS NAME</Text>
-            <TextInput
-              style={styles.input}
-              value={customClass}
-              onChangeText={setCustomClass}
-              placeholder="Enter class name"
-              placeholderTextColor="#9ca3af"
-            />
-          </>
-        )}
+        <TextInput
+          style={styles.input}
+          value={className}
+          onChangeText={setClassName}
+          placeholder="e.g., Anatomy, Physiology, Biochemistry"
+          placeholderTextColor="#9ca3af"
+          autoCapitalize="words"
+        />
 
         <Text style={styles.sectionLabel}>TOPIC</Text>
         <TextInput
@@ -345,54 +307,6 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_400Regular",
     color: Colors.light.textSecondary,
     marginTop: 6,
-  },
-  pickerButton: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    backgroundColor: Colors.light.surface,
-    borderRadius: 12,
-    borderWidth: 1.5,
-    borderColor: Colors.light.border,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-  },
-  pickerText: {
-    fontSize: 16,
-    fontFamily: "Inter_400Regular",
-    color: Colors.light.text,
-  },
-  placeholderText: {
-    color: "#9ca3af",
-  },
-  optionsContainer: {
-    backgroundColor: Colors.light.surface,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: Colors.light.border,
-    marginTop: 8,
-    overflow: "hidden",
-  },
-  optionItem: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 16,
-    paddingVertical: 13,
-    borderBottomWidth: 0.5,
-    borderBottomColor: Colors.light.border,
-  },
-  optionSelected: {
-    backgroundColor: Colors.light.primaryLight,
-  },
-  optionText: {
-    fontSize: 15,
-    fontFamily: "Inter_400Regular",
-    color: Colors.light.text,
-  },
-  optionTextSelected: {
-    fontFamily: "Inter_600SemiBold",
-    color: Colors.light.primary,
   },
   locationCard: {
     backgroundColor: Colors.light.surface,

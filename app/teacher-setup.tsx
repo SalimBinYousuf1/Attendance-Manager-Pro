@@ -14,7 +14,7 @@ import {
 import { router, useFocusEffect } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
-import { getApiUrl } from "@/lib/query-client";
+import { apiRequest, getApiUrl } from "@/lib/query-client";
 import Colors from "@/constants/colors";
 import { fetch } from "expo/fetch";
 import type { Session } from "@shared/schema";
@@ -71,6 +71,28 @@ export default function TeacherDashboard() {
     });
   }
 
+  async function handleDeleteSession(sessionId: string, className: string) {
+    Alert.alert(
+      "Delete Session",
+      `Delete "${className}" and all its attendance records? This cannot be undone.`,
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: async () => {
+            try {
+              await apiRequest("DELETE", `/api/sessions/${sessionId}`);
+              loadSessions();
+            } catch (err: any) {
+              Alert.alert("Error", err.message || "Failed to delete session");
+            }
+          },
+        },
+      ]
+    );
+  }
+
   function renderSession({ item }: { item: Session }) {
     const status = getSessionStatus(item);
     return (
@@ -91,28 +113,45 @@ export default function TeacherDashboard() {
             <Text style={styles.topicName} numberOfLines={1}>
               {item.topicName}
             </Text>
+            {item.teacherName ? (
+              <Text style={styles.teacherName} numberOfLines={1}>
+                By: {item.teacherName}
+              </Text>
+            ) : null}
           </View>
-          <View
-            style={[
-              styles.statusBadge,
-              status === "live" && styles.liveBadge,
-              status === "upcoming" && styles.upcomingBadge,
-              status === "ended" && styles.endedBadge,
-            ]}
-          >
-            {status === "live" && (
-              <View style={styles.liveDot} />
-            )}
-            <Text
+          <View style={styles.sessionActions}>
+            <View
               style={[
-                styles.statusText,
-                status === "live" && styles.liveText,
-                status === "upcoming" && styles.upcomingText,
-                status === "ended" && styles.endedText,
+                styles.statusBadge,
+                status === "live" && styles.liveBadge,
+                status === "upcoming" && styles.upcomingBadge,
+                status === "ended" && styles.endedBadge,
               ]}
             >
-              {status === "live" ? "Live" : status === "upcoming" ? "Upcoming" : "Ended"}
-            </Text>
+              {status === "live" && (
+                <View style={styles.liveDot} />
+              )}
+              <Text
+                style={[
+                  styles.statusText,
+                  status === "live" && styles.liveText,
+                  status === "upcoming" && styles.upcomingText,
+                  status === "ended" && styles.endedText,
+                ]}
+              >
+                {status === "live" ? "Live" : status === "upcoming" ? "Upcoming" : "Ended"}
+              </Text>
+            </View>
+            <Pressable
+              style={styles.deleteIconBtn}
+              onPress={(e) => {
+                e.stopPropagation?.();
+                handleDeleteSession(item.id, item.className);
+              }}
+              hitSlop={8}
+            >
+              <Ionicons name="trash-outline" size={18} color={Colors.light.error} />
+            </Pressable>
           </View>
         </View>
         <View style={styles.sessionMeta}>
@@ -259,6 +298,18 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontFamily: "Inter_400Regular",
     color: Colors.light.textSecondary,
+  },
+  teacherName: {
+    fontSize: 12,
+    fontFamily: "Inter_400Regular",
+    color: Colors.light.primary,
+  },
+  sessionActions: {
+    alignItems: "flex-end",
+    gap: 8,
+  },
+  deleteIconBtn: {
+    padding: 4,
   },
   statusBadge: {
     flexDirection: "row",
