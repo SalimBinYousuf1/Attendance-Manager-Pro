@@ -167,12 +167,33 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get("/api/sessions", async (_req, res) => {
+  app.get("/api/sessions", async (req, res) => {
     try {
-      const allSessions = await storage.getAllSessions();
+      const { email } = req.query;
+      let emailHash: string | undefined;
+      if (email && typeof email === "string") {
+        emailHash = hashEmail(email);
+      }
+      const allSessions = await storage.getAllSessions(emailHash);
       res.json(allSessions);
     } catch (err) {
       res.status(500).json({ error: "Failed to fetch sessions" });
+    }
+  });
+
+  app.get("/api/teacher/emails", async (_req, res) => {
+    try {
+      const records = await storage.getAllTeacherEmails();
+      const emails: string[] = [];
+      for (const hash of records) {
+        const encrypted = await storage.getTeacherEmail(hash);
+        if (encrypted) {
+          emails.push(decryptEmail(encrypted));
+        }
+      }
+      res.json(emails);
+    } catch (err) {
+      res.status(500).json({ error: "Failed to fetch teacher emails" });
     }
   });
 

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   View,
   Text,
@@ -10,6 +10,7 @@ import {
   ActivityIndicator,
   FlatList,
   StatusBar,
+  Modal,
 } from "react-native";
 import { router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -64,11 +65,26 @@ export default function StudentScreen() {
   const [longitude, setLongitude] = useState<number | null>(null);
   const [locationLoading, setLocationLoading] = useState(false);
   const [deviceId, setDeviceId] = useState("");
+  
+  const locationInterval = useRef<NodeJS.Timeout | null>(null);
 
   useEffect(() => {
     checkLocationPermission();
     getDeviceId().then(setDeviceId);
-  }, []);
+    
+    // Auto-refresh location every 10 seconds
+    locationInterval.current = setInterval(() => {
+      if (locationGranted) {
+        getCurrentLocation(true);
+      }
+    }, 10000);
+
+    return () => {
+      if (locationInterval.current) {
+        clearInterval(locationInterval.current);
+      }
+    };
+  }, [locationGranted]);
 
   async function checkLocationPermission() {
     if (Platform.OS === "web") {
@@ -107,6 +123,7 @@ export default function StudentScreen() {
         const pos = await new Promise<GeolocationPosition>((resolve, reject) => {
           navigator.geolocation.getCurrentPosition(resolve, reject, {
             enableHighAccuracy: true,
+            timeout: 5000,
           });
         });
         setLatitude(pos.coords.latitude);
@@ -132,13 +149,14 @@ export default function StudentScreen() {
     }
   }
 
-  async function getCurrentLocation() {
-    setLocationLoading(true);
+  async function getCurrentLocation(isAutoRefresh = false) {
+    if (!isAutoRefresh) setLocationLoading(true);
     try {
       if (Platform.OS === "web") {
         const pos = await new Promise<GeolocationPosition>((resolve, reject) => {
           navigator.geolocation.getCurrentPosition(resolve, reject, {
             enableHighAccuracy: true,
+            timeout: 5000,
           });
         });
         setLatitude(pos.coords.latitude);
@@ -151,9 +169,11 @@ export default function StudentScreen() {
         setLongitude(loc.coords.longitude);
       }
     } catch {
-      Alert.alert("Error", "Could not get your location. Please try again.");
+      if (!isAutoRefresh) {
+        Alert.alert("Error", "Could not get your location. Please ensure GPS is enabled.");
+      }
     } finally {
-      setLocationLoading(false);
+      if (!isAutoRefresh) setLocationLoading(false);
     }
   }
 
@@ -181,7 +201,7 @@ export default function StudentScreen() {
       return;
     }
     if (latitude == null || longitude == null) {
-      Alert.alert("Error", "Location not available. Please wait for GPS.");
+      Alert.alert("Error", "Location not available. Please wait for GPS to detect your position.");
       getCurrentLocation();
       return;
     }
@@ -190,7 +210,7 @@ export default function StudentScreen() {
     try {
       await apiRequest("POST", "/api/attendance", {
         sessionId: selectedSession.id,
-        rollNumber: rollNumber.trim(),
+        rollNumber: rollNumber.trim().toUpperCase(),
         deviceId,
         latitude,
         longitude,
@@ -303,12 +323,11 @@ export default function StudentScreen() {
         <StatusBar barStyle="dark-content" />
         <View style={styles.successScreen}>
           <View style={styles.successIcon}>
-            <Ionicons name="checkmark-circle" size={72} color={Colors.light.success} />
+            <Ionicons name="checkmark-circle" size={80} color={Colors.light.success} />
           </View>
           <Text style={styles.successTitle}>Attendance Marked!</Text>
           <Text style={styles.successDesc}>
-            Roll Number {rollNumber.toUpperCase()} has been recorded for{" "}
-            {selectedSession?.className} - {selectedSession?.topicName}
+            Your attendance for {selectedSession?.className} has been successfully recorded.
           </Text>
           <Pressable
             style={({ pressed }) => [
@@ -317,7 +336,7 @@ export default function StudentScreen() {
             ]}
             onPress={() => router.replace("/")}
           >
-            <Text style={styles.doneButtonText}>Done</Text>
+            <Text style={styles.doneButtonText}>Back to Home</Text>
           </Pressable>
         </View>
       </View>
@@ -328,163 +347,100 @@ export default function StudentScreen() {
     <View style={[styles.container, { paddingTop: insets.top + webTopInset }]}>
       <StatusBar barStyle="dark-content" />
       <View style={styles.header}>
-        <Pressable style={styles.backBtn} onPress={() => router.back()}>
+        <Pressable style={styles.backButton} onPress={() => router.back()}>
           <Ionicons name="arrow-back" size={24} color={Colors.light.text} />
         </Pressable>
         <Text style={styles.headerTitle}>Mark Attendance</Text>
         <View style={{ width: 44 }} />
       </View>
 
-      <View style={styles.gpsBar}>
-        {locationLoading ? (
-          <>
-            <ActivityIndicator size="small" color={Colors.light.primary} />
-            <Text style={styles.gpsText}>Getting GPS...</Text>
-          </>
-        ) : latitude != null ? (
-          <>
-            <Ionicons name="location" size={16} color={Colors.light.success} />
-            <Text style={styles.gpsText}>GPS Active</Text>
-          </>
-        ) : (
-          <>
-            <Ionicons name="location-outline" size={16} color={Colors.light.error} />
-            <Text style={[styles.gpsText, { color: Colors.light.error }]}>GPS Unavailable</Text>
-            <Pressable onPress={getCurrentLocation}>
-              <Ionicons name="refresh" size={16} color={Colors.light.primary} />
-            </Pressable>
-          </>
-        )}
-      </View>
-
       <FlatList
-        data={[]}
-        renderItem={null}
+        data={sessions}
+        keyExtractor={(item) => item.id}
         ListHeaderComponent={
-          <View>
-            <Text style={styles.sectionLabel}>SELECT CLASS</Text>
+          <View style={styles.form}>
+            <Text style={styles.label}>SELECT CLASS</Text>
             {loadingSessions ? (
-              <ActivityIndicator
-                color={Colors.light.primary}
-                style={{ marginVertical: 20 }}
-              />
+              <ActivityIndicator color={Colors.light.primary} style={{ marginVertical: 20 }} />
             ) : sessions.length === 0 ? (
-              <View style={styles.noSessions}>
-                <Ionicons name="calendar-outline" size={32} color="#d1d5db" />
-                <Text style={styles.noSessionsText}>
-                  No active sessions right now. Ask your teacher to start one.
-                </Text>
-                <Pressable
-                  style={styles.refreshSessions}
-                  onPress={() => {
-                    setLoadingSessions(true);
-                    loadSessions();
-                  }}
-                >
-                  <Ionicons name="refresh" size={18} color={Colors.light.primary} />
-                  <Text style={styles.refreshText}>Refresh</Text>
+              <View style={styles.emptySessions}>
+                <Ionicons name="calendar-outline" size={40} color="#d1d5db" />
+                <Text style={styles.emptyText}>No active sessions found</Text>
+                <Pressable style={styles.refreshBtn} onPress={loadSessions}>
+                  <Text style={styles.refreshBtnText}>Refresh</Text>
                 </Pressable>
               </View>
-            ) : (
-              <View style={styles.sessionsList}>
-                {sessions.map((session) => (
-                  <Pressable
-                    key={session.id}
-                    style={[
-                      styles.sessionOption,
-                      selectedSession?.id === session.id && styles.sessionSelected,
-                    ]}
-                    onPress={() => {
-                      setSelectedSession(session);
-                      if (Platform.OS !== "web") {
-                        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                      }
-                    }}
-                  >
-                    <View style={styles.sessionOptionInfo}>
-                      <Text
-                        style={[
-                          styles.sessionOptionClass,
-                          selectedSession?.id === session.id &&
-                            styles.sessionOptionClassSelected,
-                        ]}
-                      >
-                        {session.className}
-                      </Text>
-                      <Text style={styles.sessionOptionTopic}>
-                        {session.topicName}
-                      </Text>
-                      <Text style={styles.sessionOptionTime}>
-                        Until{" "}
-                        {new Date(session.endTime).toLocaleTimeString("en-IN", {
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })}
-                      </Text>
-                    </View>
-                    {selectedSession?.id === session.id ? (
-                      <Ionicons
-                        name="checkmark-circle"
-                        size={24}
-                        color={Colors.light.primary}
-                      />
-                    ) : (
-                      <Ionicons
-                        name="ellipse-outline"
-                        size={24}
-                        color="#d1d5db"
-                      />
-                    )}
-                  </Pressable>
-                ))}
-              </View>
-            )}
-
-            <Text style={styles.sectionLabel}>YOUR ROLL NUMBER</Text>
-            <TextInput
-              style={styles.rollInput}
-              value={rollNumber}
-              onChangeText={setRollNumber}
-              placeholder="e.g., 101 or MED2024-101"
-              placeholderTextColor="#9ca3af"
-              autoCapitalize="characters"
-              returnKeyType="done"
-            />
-
-            <View style={styles.deviceNotice}>
-              <Ionicons name="shield-checkmark" size={14} color={Colors.light.primary} />
-              <Text style={styles.deviceNoticeText}>
-                One roll number per device per session
-              </Text>
-            </View>
-
-            <Pressable
-              style={({ pressed }) => [
-                styles.submitButton,
-                pressed && { opacity: 0.9, transform: [{ scale: 0.98 }] },
-                (submitting || !selectedSession || !rollNumber.trim()) && {
-                  opacity: 0.6,
-                },
-              ]}
-              onPress={handleSubmit}
-              disabled={submitting || !selectedSession || !rollNumber.trim()}
-            >
-              {submitting ? (
-                <ActivityIndicator color="#fff" />
-              ) : (
-                <>
-                  <Ionicons name="checkmark-circle" size={22} color="#fff" />
-                  <Text style={styles.submitText}>Submit Attendance</Text>
-                </>
-              )}
-            </Pressable>
+            ) : null}
           </View>
         }
+        renderItem={({ item }) => (
+          <Pressable
+            style={[
+              styles.sessionItem,
+              selectedSession?.id === item.id && styles.selectedSession,
+            ]}
+            onPress={() => setSelectedSession(item)}
+          >
+            <View style={styles.sessionInfo}>
+              <Text style={styles.sessionClass}>{item.className}</Text>
+              <Text style={styles.sessionTopic}>{item.topicName}</Text>
+              <Text style={styles.sessionTeacher}>By: {item.teacherName}</Text>
+            </View>
+            {selectedSession?.id === item.id && (
+              <Ionicons name="checkmark-circle" size={24} color={Colors.light.primary} />
+            )}
+          </Pressable>
+        )}
+        ListFooterComponent={
+          sessions.length > 0 ? (
+            <View style={styles.footer}>
+              <Text style={styles.label}>ROLL NUMBER</Text>
+              <TextInput
+                style={styles.input}
+                value={rollNumber}
+                onChangeText={setRollNumber}
+                placeholder="Enter your roll number"
+                placeholderTextColor="#9ca3af"
+                autoCapitalize="characters"
+              />
+
+              <View style={styles.locationStatus}>
+                <Ionicons 
+                  name="location" 
+                  size={16} 
+                  color={latitude ? Colors.light.success : Colors.light.warning} 
+                />
+                <Text style={[
+                  styles.locationStatusText,
+                  { color: latitude ? Colors.light.success : Colors.light.warning }
+                ]}>
+                  {latitude ? "Location Detected (Auto-refreshing)" : "Detecting Location..."}
+                </Text>
+                {locationLoading && <ActivityIndicator size="small" color={Colors.light.primary} style={{marginLeft: 8}} />}
+              </View>
+
+              <Pressable
+                style={({ pressed }) => [
+                  styles.submitButton,
+                  pressed && { opacity: 0.9, transform: [{ scale: 0.98 }] },
+                  (submitting || !selectedSession || !rollNumber) && styles.disabledButton,
+                ]}
+                onPress={handleSubmit}
+                disabled={submitting || !selectedSession || !rollNumber}
+              >
+                {submitting ? (
+                  <ActivityIndicator color="#fff" />
+                ) : (
+                  <Text style={styles.submitButtonText}>Submit Attendance</Text>
+                )}
+              </Pressable>
+            </View>
+          ) : null
+        }
         contentContainerStyle={[
-          styles.scrollContent,
+          styles.listContent,
           { paddingBottom: insets.bottom + webBottomInset + 20 },
         ]}
-        keyboardShouldPersistTaps="handled"
       />
     </View>
   );
@@ -495,14 +451,6 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: Colors.light.background,
   },
-  backButton: {
-    marginLeft: 16,
-    marginTop: 12,
-    width: 44,
-    height: 44,
-    alignItems: "center",
-    justifyContent: "center",
-  },
   header: {
     flexDirection: "row",
     alignItems: "center",
@@ -510,7 +458,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 12,
   },
-  backBtn: {
+  backButton: {
     width: 44,
     height: 44,
     alignItems: "center",
@@ -521,166 +469,153 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_600SemiBold",
     color: Colors.light.text,
   },
-  gpsBar: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-    paddingVertical: 8,
-    backgroundColor: Colors.light.surface,
-    marginHorizontal: 16,
-    borderRadius: 10,
-    marginBottom: 4,
-  },
-  gpsText: {
-    fontSize: 13,
-    fontFamily: "Inter_500Medium",
-    color: Colors.light.success,
-  },
-  scrollContent: {
+  listContent: {
     paddingHorizontal: 20,
-    paddingTop: 8,
   },
-  sectionLabel: {
+  form: {
+    marginTop: 20,
+  },
+  label: {
     fontSize: 12,
     fontFamily: "Inter_600SemiBold",
     color: Colors.light.textSecondary,
     letterSpacing: 0.5,
-    marginTop: 20,
-    marginBottom: 10,
+    marginBottom: 12,
   },
-  noSessions: {
-    alignItems: "center",
-    paddingVertical: 30,
-    gap: 10,
-  },
-  noSessionsText: {
-    fontSize: 14,
-    fontFamily: "Inter_400Regular",
-    color: Colors.light.textSecondary,
-    textAlign: "center",
-    maxWidth: 260,
-  },
-  refreshSessions: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 20,
-    backgroundColor: Colors.light.primaryLight,
-    marginTop: 4,
-  },
-  refreshText: {
-    fontSize: 14,
-    fontFamily: "Inter_500Medium",
-    color: Colors.light.primary,
-  },
-  sessionsList: {
-    gap: 10,
-  },
-  sessionOption: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
+  sessionItem: {
     backgroundColor: Colors.light.surface,
-    borderRadius: 14,
+    borderRadius: 12,
     padding: 16,
-    borderWidth: 2,
+    marginBottom: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    borderWidth: 1.5,
     borderColor: "transparent",
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 4,
+    elevation: 2,
   },
-  sessionSelected: {
+  selectedSession: {
     borderColor: Colors.light.primary,
     backgroundColor: Colors.light.primaryLight,
   },
-  sessionOptionInfo: {
+  sessionInfo: {
     flex: 1,
-    gap: 3,
   },
-  sessionOptionClass: {
+  sessionClass: {
     fontSize: 16,
     fontFamily: "Inter_600SemiBold",
     color: Colors.light.text,
   },
-  sessionOptionClassSelected: {
-    color: Colors.light.primary,
-  },
-  sessionOptionTopic: {
+  sessionTopic: {
     fontSize: 14,
     fontFamily: "Inter_400Regular",
     color: Colors.light.textSecondary,
+    marginTop: 2,
   },
-  sessionOptionTime: {
+  sessionTeacher: {
     fontSize: 12,
     fontFamily: "Inter_400Regular",
-    color: Colors.light.textSecondary,
+    color: Colors.light.primary,
+    marginTop: 4,
   },
-  rollInput: {
-    backgroundColor: Colors.light.surface,
-    borderRadius: 14,
-    borderWidth: 1.5,
-    borderColor: Colors.light.border,
-    paddingHorizontal: 18,
-    paddingVertical: 16,
-    fontSize: 18,
-    fontFamily: "Inter_600SemiBold",
-    color: Colors.light.text,
-    textAlign: "center",
-    letterSpacing: 2,
-  },
-  deviceNotice: {
-    flexDirection: "row",
+  emptySessions: {
     alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
+    paddingVertical: 40,
+  },
+  emptyText: {
+    fontSize: 14,
+    fontFamily: "Inter_400Regular",
+    color: Colors.light.textSecondary,
     marginTop: 10,
   },
-  deviceNoticeText: {
-    fontSize: 12,
-    fontFamily: "Inter_400Regular",
-    color: Colors.light.textSecondary,
+  refreshBtn: {
+    marginTop: 15,
+    paddingHorizontal: 20,
+    paddingVertical: 8,
+    borderRadius: 20,
+    backgroundColor: Colors.light.primaryLight,
   },
-  submitButton: {
+  refreshBtnText: {
+    color: Colors.light.primary,
+    fontSize: 14,
+    fontFamily: "Inter_600SemiBold",
+  },
+  footer: {
+    marginTop: 20,
+  },
+  input: {
+    backgroundColor: Colors.light.surface,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: Colors.light.border,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    fontSize: 16,
+    fontFamily: "Inter_600SemiBold",
+    color: Colors.light.text,
+    marginBottom: 16,
+  },
+  locationStatus: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
+    marginBottom: 24,
+    backgroundColor: "#fff",
+    padding: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: "#f3f4f6",
+  },
+  locationStatusText: {
+    fontSize: 12,
+    fontFamily: "Inter_500Medium",
+    marginLeft: 6,
+  },
+  submitButton: {
     backgroundColor: Colors.light.primary,
     borderRadius: 14,
     paddingVertical: 16,
-    marginTop: 24,
-    gap: 8,
+    alignItems: "center",
+    justifyContent: "center",
     shadowColor: Colors.light.primary,
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.2,
     shadowRadius: 8,
     elevation: 4,
   },
-  submitText: {
+  disabledButton: {
+    backgroundColor: "#d1d5db",
+    shadowOpacity: 0,
+    elevation: 0,
+  },
+  submitButtonText: {
+    color: "#fff",
     fontSize: 16,
     fontFamily: "Inter_600SemiBold",
-    color: "#ffffff",
   },
   permissionScreen: {
     flex: 1,
     justifyContent: "center",
     alignItems: "center",
-    paddingHorizontal: 32,
-    marginTop: -60,
+    paddingHorizontal: 40,
   },
   permIcon: {
     width: 100,
     height: 100,
     borderRadius: 50,
-    backgroundColor: "#fef2f2",
-    alignItems: "center",
+    backgroundColor: "#f3f4f6",
     justifyContent: "center",
+    alignItems: "center",
     marginBottom: 24,
   },
   permTitle: {
-    fontSize: 24,
+    fontSize: 22,
     fontFamily: "Inter_700Bold",
     color: Colors.light.text,
     marginBottom: 12,
+    textAlign: "center",
   },
   permDesc: {
     fontSize: 15,
@@ -688,62 +623,62 @@ const styles = StyleSheet.create({
     color: Colors.light.textSecondary,
     textAlign: "center",
     lineHeight: 22,
-    marginBottom: 28,
+    marginBottom: 32,
   },
   permButton: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
     backgroundColor: Colors.light.primary,
-    borderRadius: 14,
-    paddingVertical: 16,
-    paddingHorizontal: 28,
-    gap: 8,
-    width: "100%",
+    paddingHorizontal: 24,
+    paddingVertical: 14,
+    borderRadius: 12,
+    gap: 10,
   },
   permButtonText: {
+    color: "#fff",
     fontSize: 16,
     fontFamily: "Inter_600SemiBold",
-    color: "#ffffff",
   },
   permHint: {
     fontSize: 14,
     fontFamily: "Inter_400Regular",
     color: Colors.light.textSecondary,
     textAlign: "center",
+    fontStyle: "italic",
   },
   successScreen: {
     flex: 1,
     justifyContent: "center",
     alignItems: "center",
-    paddingHorizontal: 32,
+    paddingHorizontal: 40,
   },
   successIcon: {
-    marginBottom: 20,
+    marginBottom: 24,
   },
   successTitle: {
-    fontSize: 26,
+    fontSize: 24,
     fontFamily: "Inter_700Bold",
-    color: Colors.light.success,
+    color: Colors.light.text,
     marginBottom: 12,
+    textAlign: "center",
   },
   successDesc: {
-    fontSize: 15,
+    fontSize: 16,
     fontFamily: "Inter_400Regular",
     color: Colors.light.textSecondary,
     textAlign: "center",
-    lineHeight: 22,
-    marginBottom: 32,
+    lineHeight: 24,
+    marginBottom: 40,
   },
   doneButton: {
     backgroundColor: Colors.light.primary,
-    borderRadius: 14,
-    paddingVertical: 16,
-    paddingHorizontal: 48,
+    paddingHorizontal: 32,
+    paddingVertical: 14,
+    borderRadius: 12,
   },
   doneButtonText: {
+    color: "#fff",
     fontSize: 16,
     fontFamily: "Inter_600SemiBold",
-    color: "#ffffff",
   },
 });

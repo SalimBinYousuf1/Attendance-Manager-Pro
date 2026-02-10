@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   View,
   Text,
@@ -15,8 +15,10 @@ import { router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import * as Location from "expo-location";
-import { apiRequest } from "@/lib/query-client";
+import { apiRequest, getApiUrl } from "@/lib/query-client";
 import Colors from "@/constants/colors";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { fetch } from "expo/fetch";
 
 export default function CreateSessionScreen() {
   const insets = useSafeAreaInsets();
@@ -33,18 +35,58 @@ export default function CreateSessionScreen() {
   const [longitude, setLongitude] = useState<number | null>(null);
   const [locationLoading, setLocationLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  
+  const [emailSuggestions, setEmailSuggestions] = useState<string[]>([]);
+  const [allEmails, setAllEmails] = useState<string[]>([]);
+  
+  const locationInterval = useRef<NodeJS.Timeout | null>(null);
 
   useEffect(() => {
     fetchLocation();
+    loadStoredData();
+    loadAllEmails();
+    
+    // Auto-refresh location every 10 seconds
+    locationInterval.current = setInterval(() => {
+      fetchLocation(true);
+    }, 10000);
+
+    return () => {
+      if (locationInterval.current) {
+        clearInterval(locationInterval.current);
+      }
+    };
   }, []);
 
-  async function fetchLocation() {
-    setLocationLoading(true);
+  async function loadAllEmails() {
+    try {
+      const baseUrl = getApiUrl();
+      const url = new URL("/api/teacher/emails", baseUrl);
+      const res = await fetch(url.toString());
+      const data = await res.json();
+      setAllEmails(data);
+    } catch (err) {
+      console.error("Failed to load emails", err);
+    }
+  }
+
+  async function loadStoredData() {
+    try {
+      const email = await AsyncStorage.getItem("teacher_email");
+      const name = await AsyncStorage.getItem("teacher_name");
+      if (email) setTeacherEmail(email);
+      if (name) setTeacherName(name);
+    } catch {}
+  }
+
+  async function fetchLocation(isAutoRefresh = false) {
+    if (!isAutoRefresh) setLocationLoading(true);
     try {
       if (Platform.OS === "web") {
         const pos = await new Promise<GeolocationPosition>((resolve, reject) => {
           navigator.geolocation.getCurrentPosition(resolve, reject, {
             enableHighAccuracy: true,
+            timeout: 5000,
           });
         });
         setLatitude(pos.coords.latitude);
@@ -52,7 +94,9 @@ export default function CreateSessionScreen() {
       } else {
         const { status } = await Location.requestForegroundPermissionsAsync();
         if (status !== "granted") {
-          Alert.alert("Permission Denied", "Location is required to set session area");
+          if (!isAutoRefresh) {
+            Alert.alert("Permission Denied", "Location is required to set session area");
+          }
           return;
         }
         const loc = await Location.getCurrentPositionAsync({
@@ -61,10 +105,24 @@ export default function CreateSessionScreen() {
         setLatitude(loc.coords.latitude);
         setLongitude(loc.coords.longitude);
       }
-    } catch {
-      Alert.alert("Error", "Could not get your location. Please try again.");
+    } catch (err) {
+      if (!isAutoRefresh) {
+        Alert.alert("Error", "Could not get your location. Please ensure GPS is enabled.");
+      }
     } finally {
-      setLocationLoading(false);
+      if (!isAutoRefresh) setLocationLoading(false);
+    }
+  }
+
+  function handleEmailInputChange(text: string) {
+    setTeacherEmail(text);
+    if (text.length > 1) {
+      const filtered = allEmails.filter(e => 
+        e.toLowerCase().includes(text.toLowerCase()) && e.toLowerCase() !== text.toLowerCase()
+      );
+      setEmailSuggestions(filtered.slice(0, 3));
+    } else {
+      setEmailSuggestions([]);
     }
   }
 
@@ -86,7 +144,7 @@ export default function CreateSessionScreen() {
       return;
     }
     if (latitude == null || longitude == null) {
-      Alert.alert("Error", "Location not available. Tap refresh to try again.");
+      Alert.alert("Error", "Location not available. Please wait for GPS to detect your position.");
       return;
     }
 
@@ -97,11 +155,15 @@ export default function CreateSessionScreen() {
 
     setSubmitting(true);
     try {
+      // Save for next time
+      await AsyncStorage.setItem("teacher_email", teacherEmail.trim().toLowerCase());
+      await AsyncStorage.setItem("teacher_name", teacherName.trim());
+
       await apiRequest("POST", "/api/sessions", {
         className: className.trim(),
         topicName: topicName.trim(),
         teacherName: teacherName.trim(),
-        teacherEmail: teacherEmail.trim(),
+        teacherEmail: teacherEmail.trim().toLowerCase(),
         latitude,
         longitude,
         radiusMeters: radius,
@@ -149,12 +211,30 @@ export default function CreateSessionScreen() {
         <TextInput
           style={styles.input}
           value={teacherEmail}
-          onChangeText={setTeacherEmail}
+          onChangeText={handleEmailInputChange}
           placeholder="e.g., teacher@example.com"
           placeholderTextColor="#9ca3af"
           keyboardType="email-address"
           autoCapitalize="none"
         />
+        
+        {emailSuggestions.length > 0 && (
+          <View style={styles.suggestionsContainer}>
+            {emailSuggestions.map((email, index) => (
+              <Pressable 
+                key={index} 
+                style={styles.suggestionItem}
+                onPress={() => {
+                  setTeacherEmail(email);
+                  setEmailSuggestions([]);
+                }}
+              >
+                <Text style={styles.suggestionText}>{email}</Text>
+              </Pressable>
+            ))}
+          </View>
+        )}
+        
         <Text style={styles.hint}>
           Attendance report will be auto-emailed here when session ends
         </Text>
@@ -201,12 +281,12 @@ export default function CreateSessionScreen() {
           keyboardType="number-pad"
         />
 
-        <Text style={styles.sectionLabel}>YOUR LOCATION</Text>
+        <Text style={styles.sectionLabel}>YOUR LOCATION (Auto-refreshing)</Text>
         <View style={styles.locationCard}>
-          {locationLoading ? (
+          {locationLoading && latitude == null ? (
             <View style={styles.locationLoading}>
               <ActivityIndicator color={Colors.light.primary} />
-              <Text style={styles.locationLoadingText}>Getting GPS location...</Text>
+              <Text style={styles.locationLoadingText}>Detecting GPS location...</Text>
             </View>
           ) : latitude != null && longitude != null ? (
             <View style={styles.locationInfo}>
@@ -215,15 +295,16 @@ export default function CreateSessionScreen() {
                 <Text style={styles.locationText}>
                   {latitude.toFixed(6)}, {longitude.toFixed(6)}
                 </Text>
+                {locationLoading && <ActivityIndicator size="small" color={Colors.light.primary} style={{marginLeft: 8}} />}
               </View>
-              <Pressable style={styles.refreshBtn} onPress={fetchLocation}>
+              <Pressable style={styles.refreshBtn} onPress={() => fetchLocation()}>
                 <Ionicons name="refresh" size={18} color={Colors.light.primary} />
               </Pressable>
             </View>
           ) : (
             <View style={styles.locationInfo}>
-              <Text style={styles.locationError}>Location unavailable</Text>
-              <Pressable style={styles.refreshBtn} onPress={fetchLocation}>
+              <Text style={styles.locationError}>Waiting for GPS signal...</Text>
+              <Pressable style={styles.refreshBtn} onPress={() => fetchLocation()}>
                 <Ionicons name="refresh" size={18} color={Colors.light.primary} />
               </Pressable>
             </View>
@@ -372,5 +453,22 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontFamily: "Inter_600SemiBold",
     color: "#ffffff",
+  },
+  suggestionsContainer: {
+    marginTop: 4,
+    backgroundColor: "#f9fafb",
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "#e5e7eb",
+    overflow: "hidden",
+  },
+  suggestionItem: {
+    padding: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: "#f3f4f6",
+  },
+  suggestionText: {
+    fontSize: 14,
+    color: Colors.light.textSecondary,
   },
 });

@@ -12,8 +12,23 @@ export async function getActiveSessions(): Promise<Session[]> {
   return db.select().from(sessions).where(eq(sessions.isActive, true)).orderBy(desc(sessions.createdAt));
 }
 
-export async function getAllSessions(): Promise<Session[]> {
+export async function getAllSessions(emailHash?: string): Promise<Session[]> {
+  if (emailHash) {
+    return db.select().from(sessions).where(eq(sessions.teacherEmailHash, emailHash)).orderBy(desc(sessions.createdAt));
+  }
   return db.select().from(sessions).orderBy(desc(sessions.createdAt));
+}
+
+export async function getAllTeacherEmails(): Promise<string[]> {
+  const records = await db.select().from(teacherEmails);
+  return records.map(r => r.emailHash);
+}
+
+export async function getDecryptedTeacherEmails(): Promise<string[]> {
+  const records = await db.select().from(teacherEmails);
+  // This is a bit inefficient but works for small number of teachers
+  // In a real app, we'd have a separate table for unique emails or handle this differently
+  return []; // Placeholder, will implement decryption in routes
 }
 
 export async function getSession(id: string): Promise<Session | undefined> {

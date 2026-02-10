@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useState, useEffect } from "react";
 import {
   View,
   Text,
@@ -10,6 +10,8 @@ import {
   ActivityIndicator,
   RefreshControl,
   StatusBar,
+  TextInput,
+  Modal,
 } from "react-native";
 import { router, useFocusEffect } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -18,6 +20,7 @@ import { apiRequest, getApiUrl } from "@/lib/query-client";
 import Colors from "@/constants/colors";
 import { fetch } from "expo/fetch";
 import type { Session } from "@shared/schema";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 
 export default function TeacherDashboard() {
   const insets = useSafeAreaInsets();
@@ -26,11 +29,53 @@ export default function TeacherDashboard() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [teacherEmail, setTeacherEmail] = useState<string | null>(null);
+  const [emailInput, setEmailInput] = useState("");
+  const [showEmailModal, setShowEmailModal] = useState(false);
+  const [emailSuggestions, setEmailSuggestions] = useState<string[]>([]);
+  const [allEmails, setAllEmails] = useState<string[]>([]);
 
-  const loadSessions = useCallback(async () => {
+  useEffect(() => {
+    checkStoredEmail();
+    loadAllEmails();
+  }, []);
+
+  async function loadAllEmails() {
+    try {
+      const baseUrl = getApiUrl();
+      const url = new URL("/api/teacher/emails", baseUrl);
+      const res = await fetch(url.toString());
+      const data = await res.json();
+      setAllEmails(data);
+    } catch (err) {
+      console.error("Failed to load emails", err);
+    }
+  }
+
+  async function checkStoredEmail() {
+    try {
+      const stored = await AsyncStorage.getItem("teacher_email");
+      if (stored) {
+        setTeacherEmail(stored);
+        loadSessions(stored);
+      } else {
+        setShowEmailModal(true);
+        setLoading(false);
+      }
+    } catch {
+      setShowEmailModal(true);
+      setLoading(false);
+    }
+  }
+
+  const loadSessions = useCallback(async (email?: string) => {
+    const targetEmail = email || teacherEmail;
+    if (!targetEmail) return;
+
     try {
       const baseUrl = getApiUrl();
       const url = new URL("/api/sessions", baseUrl);
+      url.searchParams.append("email", targetEmail);
       const res = await fetch(url.toString());
       const data = await res.json();
       setSessions(data);
@@ -40,13 +85,44 @@ export default function TeacherDashboard() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [teacherEmail]);
 
   useFocusEffect(
     useCallback(() => {
-      loadSessions();
-    }, [loadSessions])
+      if (teacherEmail) {
+        loadSessions();
+      }
+    }, [loadSessions, teacherEmail])
   );
+
+  async function handleEmailSubmit(email: string) {
+    const trimmedEmail = email.trim().toLowerCase();
+    if (!trimmedEmail || !trimmedEmail.includes("@")) {
+      Alert.alert("Error", "Please enter a valid email");
+      return;
+    }
+    try {
+      await AsyncStorage.setItem("teacher_email", trimmedEmail);
+      setTeacherEmail(trimmedEmail);
+      setShowEmailModal(false);
+      setLoading(true);
+      loadSessions(trimmedEmail);
+    } catch (err) {
+      Alert.alert("Error", "Failed to save email");
+    }
+  }
+
+  function handleEmailInputChange(text: string) {
+    setEmailInput(text);
+    if (text.length > 1) {
+      const filtered = allEmails.filter(e => 
+        e.toLowerCase().includes(text.toLowerCase()) && e.toLowerCase() !== text.toLowerCase()
+      );
+      setEmailSuggestions(filtered.slice(0, 3));
+    } else {
+      setEmailSuggestions([]);
+    }
+  }
 
   function getSessionStatus(session: Session) {
     const now = new Date();
@@ -181,8 +257,22 @@ export default function TeacherDashboard() {
         <Pressable style={styles.backBtn} onPress={() => router.replace("/")}>
           <Ionicons name="arrow-back" size={24} color={Colors.light.text} />
         </Pressable>
-        <Text style={styles.headerTitle}>Teacher Dashboard</Text>
-        <View style={{ width: 44 }} />
+        <Text style={styles.headerTitle}>My Sessions</Text>
+        <Pressable 
+          style={styles.logoutBtn} 
+          onPress={() => {
+            Alert.alert("Switch Teacher", "Do you want to switch to a different teacher email?", [
+              { text: "Cancel", style: "cancel" },
+              { text: "Switch", onPress: () => {
+                AsyncStorage.removeItem("teacher_email");
+                setTeacherEmail(null);
+                setShowEmailModal(true);
+              }}
+            ]);
+          }}
+        >
+          <Ionicons name="log-out-outline" size={22} color={Colors.light.textSecondary} />
+        </Pressable>
       </View>
 
       {loading ? (
@@ -231,6 +321,53 @@ export default function TeacherDashboard() {
       >
         <Ionicons name="add" size={28} color="#ffffff" />
       </Pressable>
+
+      <Modal
+        visible={showEmailModal}
+        transparent
+        animationType="fade"
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <Text style={styles.modalTitle}>Teacher Login</Text>
+            <Text style={styles.modalDesc}>Enter your email to manage your sessions</Text>
+            
+            <TextInput
+              style={styles.modalInput}
+              placeholder="teacher@example.com"
+              value={emailInput}
+              onChangeText={handleEmailInputChange}
+              keyboardType="email-address"
+              autoCapitalize="none"
+              autoFocus
+            />
+
+            {emailSuggestions.length > 0 && (
+              <View style={styles.suggestionsContainer}>
+                {emailSuggestions.map((email, index) => (
+                  <Pressable 
+                    key={index} 
+                    style={styles.suggestionItem}
+                    onPress={() => {
+                      setEmailInput(email);
+                      setEmailSuggestions([]);
+                    }}
+                  >
+                    <Text style={styles.suggestionText}>{email}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            )}
+
+            <Pressable 
+              style={styles.modalButton}
+              onPress={() => handleEmailSubmit(emailInput)}
+            >
+              <Text style={styles.modalButtonText}>Continue</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -248,6 +385,12 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
   },
   backBtn: {
+    width: 44,
+    height: 44,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  logoutBtn: {
     width: 44,
     height: 44,
     alignItems: "center",
@@ -394,5 +537,72 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.3,
     shadowRadius: 8,
     elevation: 6,
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.5)",
+    justifyContent: "center",
+    alignItems: "center",
+    padding: 20,
+  },
+  modalContent: {
+    width: "100%",
+    backgroundColor: "#fff",
+    borderRadius: 20,
+    padding: 24,
+    alignItems: "center",
+  },
+  modalTitle: {
+    fontSize: 20,
+    fontFamily: "Inter_700Bold",
+    color: Colors.light.text,
+    marginBottom: 8,
+  },
+  modalDesc: {
+    fontSize: 14,
+    fontFamily: "Inter_400Regular",
+    color: Colors.light.textSecondary,
+    textAlign: "center",
+    marginBottom: 20,
+  },
+  modalInput: {
+    width: "100%",
+    height: 50,
+    backgroundColor: "#f3f4f6",
+    borderRadius: 12,
+    paddingHorizontal: 16,
+    fontSize: 16,
+    color: Colors.light.text,
+    marginBottom: 12,
+  },
+  modalButton: {
+    width: "100%",
+    height: 50,
+    backgroundColor: Colors.light.primary,
+    borderRadius: 12,
+    justifyContent: "center",
+    alignItems: "center",
+    marginTop: 8,
+  },
+  modalButtonText: {
+    color: "#fff",
+    fontSize: 16,
+    fontFamily: "Inter_600SemiBold",
+  },
+  suggestionsContainer: {
+    width: "100%",
+    marginBottom: 12,
+    backgroundColor: "#f9fafb",
+    borderRadius: 12,
+    overflow: "hidden",
+  },
+  suggestionItem: {
+    padding: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: "#f3f4f6",
+  },
+  suggestionText: {
+    fontSize: 14,
+    color: Colors.light.textSecondary,
   },
 });
